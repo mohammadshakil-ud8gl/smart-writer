@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Smart Writer</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#1f5fd0">
+<meta name="claude:search" content="Smart Writer is a simple word processor for Bangla and English. Type, format text, add pictures and tables, set up the page, and open or save DOCX files.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;700&family=Noto+Sans+Bengali:wght@400;700&family=Noto+Serif+Bengali:wght@400;700&family=Tiro+Bangla&display=swap">
+<style>
+:root{--bg:#e9ecf1;--bar:#fff;--ink:#1b1f27;--line:#cfd4dc;--acc:#1f5fd0}
+@media(prefers-color-scheme:dark){:root{--bg:#15171b;--bar:#22252b;--ink:#eceef2;--line:#3a3f48;--acc:#7aa7ff}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.4 'Hind Siliguri',system-ui,sans-serif}
+header{position:sticky;top:0;z-index:2;background:var(--bar);border-bottom:1px solid var(--line);padding:6px 8px}
+.row{display:flex;gap:6px;overflow-x:auto;padding:3px 0;align-items:center}
+.row>*{flex:none}
+button,select,.btn,input{font:inherit;color:var(--ink);background:var(--bar);border:1px solid var(--line);border-radius:8px;min-height:38px;padding:4px 10px}
+.btn{display:inline-flex;align-items:center;cursor:pointer}
+h1{font-size:18px;margin:0;color:var(--acc)}
+#wrap{padding:12px 8px 40px}
+#page{background:#fff;color:#111;margin:0 auto;box-shadow:0 1px 6px #0003;outline:none;width:100%;font:12pt/1.5 'Noto Sans Bengali',Arial,sans-serif;overflow-wrap:break-word}
+#page p,#page>div{margin:0 0 6pt}
+#page img{max-width:100%;height:auto}
+#page table{border-collapse:collapse;width:100%;table-layout:fixed;margin:6pt 0}
+#page td,#page th{border:1px solid #555;padding:4px 6px;vertical-align:top}
+#setup{display:none}
+#home{max-width:520px;margin:0 auto;padding:24px 16px;display:grid;gap:12px}
+#home button,#home .btn{width:100%;min-height:56px;justify-content:flex-start;text-align:left;font-size:17px}
+#home button:disabled{opacity:.55}
+[hidden]{display:none!important}
+@media print{header{display:none}body,#wrap{background:#fff;margin:0;padding:0}#page{box-shadow:none;max-width:none!important;min-height:0!important;padding:0!important}}
+#msg{min-height:1.4em;font-size:13px}
+</style>
+</head>
+<body>
+<section id="home">
+ <h1>Smart Writer</h1>
+ <p>লিখুন • সম্পাদনা করুন • সেভ করুন</p>
+ <button id="goNew">নতুন ডকুমেন্ট</button>
+ <button id="goLast">আগের লেখা চালিয়ে যান</button>
+ <button id="goOpen">DOCX ফাইল খুলুন</button>
+ <button disabled>PDF টুল (শীঘ্রই আসছে)</button>
+</section>
+<div id="editor" hidden>
+<header>
+ <div class="row">
+  <button id="goHome">হোম</button>
+  <button id="new">নতুন</button>
+  <label class="btn">DOCX খুলুন<input type="file" id="open" accept=".docx" hidden></label>
+  <button id="save">DOCX সেভ</button>
+  <button id="print" hidden>প্রিন্ট</button>
+  <button id="setupBtn">পেজ সেটআপ</button>
+ </div>
+ <div class="row" id="tools">
+  <select id="font" aria-label="ফন্ট"><option value="">ফন্ট</option><option>Noto Sans Bengali</option><option>Noto Serif Bengali</option><option>Hind Siliguri</option><option>Tiro Bangla</option><option>Arial</option><option>Times New Roman</option></select>
+  <select id="size" aria-label="সাইজ"><option value="">সাইজ</option><option>10</option><option>11</option><option>12</option><option>14</option><option>16</option><option>18</option><option>24</option><option>32</option></select>
+  <button data-c="bold" aria-label="বোল্ড"><b>B</b></button>
+  <button data-c="italic" aria-label="ইটালিক"><i>I</i></button>
+  <button data-c="underline" aria-label="আন্ডারলাইন"><u>U</u></button>
+  <button data-c="justifyLeft">বামে</button>
+  <button data-c="justifyCenter">মাঝে</button>
+  <button data-c="justifyRight">ডানে</button>
+  <button data-c="insertUnorderedList">• তালিকা</button>
+  <button data-c="insertOrderedList">১. তালিকা</button>
+  <label class="btn">ছবি<input type="file" id="img" accept="image/*" hidden></label>
+  <button id="table">টেবিল ৩×৩</button>
+  <button data-c="undo">আগের অবস্থা</button>
+  <button data-c="redo">আবার করুন</button>
+ </div>
+ <div class="row" id="setup">
+  <select id="paper" aria-label="কাগজ"><option value="A4">A4</option><option value="Letter">Letter</option><option value="Legal">Legal</option></select>
+  <select id="orient" aria-label="দিক"><option value="p">লম্বা</option><option value="l">আড়াআড়ি</option></select>
+  <select id="margin" aria-label="মার্জিন"><option value="25.4">সাধারণ মার্জিন</option><option value="12.7">সরু মার্জিন</option><option value="38.1">চওড়া মার্জিন</option></select>
+ </div>
+ <div id="msg" role="status"></div>
+</header>
+<main id="wrap"><div id="page" contenteditable="true" role="textbox" aria-multiline="true" aria-label="লেখার পাতা"><div><br></div></div></main>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.8.0/mammoth.browser.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.2.4/purify.min.js"></script>
+<script>
+const $=id=>document.getElementById(id), page=$('page'), say=t=>$('msg').textContent=t;
+const PAPER={A4:[210,297],Letter:[215.9,279.4],Legal:[215.9,355.6]};
+let range=null, downloads=null;
+document.execCommand("defaultParagraphSeparator",false,"div");
+window.claude?.use?.('downloads').then(d=>downloads=d);
+document.addEventListener('selectionchange',()=>{const s=getSelection();if(s.rangeCount&&page.contains(s.anchorNode))range=s.getRangeAt(0).cloneRange()});
+function restore(){page.focus();if(range){const s=getSelection();s.removeAllRanges();s.addRange(range)}}
+function layout(){let [w,h]=PAPER[$('paper').value];if($('orient').value==='l')[w,h]=[h,w];const m=+$('margin').value;page.style.maxWidth=w+'mm';page.style.minHeight='70vh';page.style.padding=(m/w*100)+'%'}
+const state=()=>({editing:!document.getElementById('editor').hidden,html:page.innerHTML,paper:$('paper').value,orient:$('orient').value,margin:$('margin').value});
+function keep(){try{localStorage.setItem('smartwriter',JSON.stringify(state()))}catch(e){say('এই লেখা ফোনে রাখা যাচ্ছে না। DOCX সেভ করুন।')}}
+function clean(h){const t=new DOMParser().parseFromString(h,'text/html');t.querySelectorAll('script,iframe,object,embed,style,link,meta,form').forEach(n=>n.remove());t.querySelectorAll('*').forEach(e=>[...e.attributes].forEach(a=>{if(/^on/i.test(a.name)||/^\s*javascript:/i.test(a.value))e.removeAttribute(a.name)}));return t.body.innerHTML}
+function load(d){if(!d||!d.html)return;page.innerHTML=window.DOMPurify?DOMPurify.sanitize(d.html):clean(d.html);for(const k of['paper','orient','margin'])if(d[k])$(k).value=d[k];layout()}
+function start(hot){let d=hot&&hot.html?hot:null;if(!d)try{d=JSON.parse(localStorage.getItem('smartwriter'))}catch(e){}load(d);layout();queueMicrotask(()=>show(!!hot?.editing))}
+window.claude?.hot?.snapshot?.(state);
+window.claude?.hot?.ready?window.claude.hot.ready(start):start(window.claude?.hot?.data);
+$('tools').addEventListener('pointerdown',e=>{if(e.target.closest('button'))e.preventDefault()});
+$('tools').addEventListener('click',e=>{const b=e.target.closest('[data-c]');if(!b)return;restore();document.execCommand(b.dataset.c);keep()});
+$('font').onchange=e=>{if(!e.target.value)return;restore();document.execCommand('fontName',false,e.target.value);keep();e.target.value=''};
+let pending='';
+function fixSize(){if(pending)page.querySelectorAll('font[size="7"]').forEach(f=>{f.removeAttribute('size');f.style.fontSize=pending+'pt';f.querySelectorAll('[style]').forEach(c=>c.style.fontSize='')})}
+page.addEventListener('input',()=>{fixSize();keep()});
+$('size').onchange=e=>{const v=e.target.value;if(!v)return;pending=v;restore();document.execCommand('styleWithCSS',false,false);document.execCommand('fontSize',false,'7');fixSize();keep();e.target.value=''};
+function insert(html){restore();document.execCommand('insertHTML',false,html);keep()}
+$('table').onclick=()=>insert('<table><tbody>'+('<tr>'+'<td><br></td>'.repeat(3)+'</tr>').repeat(3)+'</tbody></table><div><br></div>');
+$('img').onchange=e=>{const f=e.target.files[0];e.target.value='';if(!f)return;const u=URL.createObjectURL(f),i=new Image();i.onload=()=>{const k=Math.min(1,1200/i.width),c=document.createElement('canvas');c.width=i.width*k;c.height=i.height*k;c.getContext('2d').drawImage(i,0,0,c.width,c.height);URL.revokeObjectURL(u);insert('<img src="'+c.toDataURL(f.type==='image/png'?'image/png':'image/jpeg',.85)+'" width="'+Math.min(500,c.width)+'">')};i.onerror=()=>say('ছবিটি খোলা গেল না।');i.src=u};
+if(!window.claude){$('print').hidden=false;$('print').onclick=()=>{let st=$('pr')||document.head.appendChild(Object.assign(document.createElement('style'),{id:'pr'}));st.textContent='@page{size:'+$('paper').value+($('orient').value==='l'?' landscape':' portrait')+';margin:'+$('margin').value+'mm}';window.print()}}
+$('setupBtn').onclick=()=>{const s=$('setup');s.style.display=s.style.display==='flex'?'none':'flex'};
+$('setup').onchange=()=>{layout();keep()};
+let armed=0;
+$('new').onclick=()=>{if(Date.now()-armed>4000){armed=Date.now();say('সব লেখা মুছে যাবে। নিশ্চিত হলে আবার "নতুন" চাপুন।');return}page.innerHTML='<div><br></div>';armed=0;keep();say('নতুন পাতা।')};
+$('open').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;if(!window.mammoth||!window.DOMPurify)return say('খোলার অংশ লোড হয়নি। ইন্টারনেট দেখে আবার চেষ্টা করুন।');try{const r=await mammoth.convertToHtml({arrayBuffer:await f.arrayBuffer()});page.innerHTML=DOMPurify.sanitize(r.value)||'<div><br></div>';keep();say('ফাইল খোলা হয়েছে। কিছু সাজসজ্জা বদলে যেতে পারে।')}catch(x){say('ফাইলটি খোলা গেল না। এটি DOCX কি না দেখুন।')}};
+
+/* home */
+function show(edit){$('home').hidden=edit;$('editor').hidden=!edit;if(!edit)$('goLast').hidden=!(page.textContent.trim()||page.querySelector('img,table'))}
+function blank(){page.innerHTML='<div><br></div>';range=null;keep()}
+$('goHome').onclick=()=>{keep();show(false)};
+$('goLast').onclick=()=>show(true);
+let ask=0;
+$('goNew').onclick=()=>{if(!$('goLast').hidden&&Date.now()-ask>4000){ask=Date.now();$('goNew').textContent='আগের লেখা মুছে যাবে। আবার চাপুন';setTimeout(()=>$('goNew').textContent='নতুন ডকুমেন্ট',4000);return}ask=0;$('goNew').textContent='নতুন ডকুমেন্ট';blank();say('');show(true);page.focus()};
+$('goOpen').onclick=()=>{show(true);$('open').click()};
+show(false);
+if(!window.claude&&'serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+
+/* DOCX */
+const esc=s=>s.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g,'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const BLOCK=/^(P|DIV|H[1-6]|UL|OL|LI|TABLE|BLOCKQUOTE)$/;
+async function makeDocx(){
+ let [w,h]=PAPER[$('paper').value];const land=$('orient').value==='l';if(land)[w,h]=[h,w];
+ const tw=mm=>Math.round(mm*56.693), m=+$('margin').value, textW=tw(w-2*m), media=[];let nums=0;const lists=[];
+ function run(text,s){let r='';if(s.font)r+=`<w:rFonts w:ascii="${esc(s.font)}" w:hAnsi="${esc(s.font)}" w:cs="${esc(s.font)}"/>`;if(s.b)r+='<w:b/><w:bCs/>';if(s.i)r+='<w:i/><w:iCs/>';if(s.sz)r+=`<w:sz w:val="${s.sz*2}"/><w:szCs w:val="${s.sz*2}"/>`;if(s.u)r+='<w:u w:val="single"/>';return `<w:r><w:rPr>${r}</w:rPr><w:t xml:space="preserve">${esc(text)}</w:t></w:r>`}
+ function picture(el){const x=/^data:image\/(png|jpeg|gif);base64,(.*)$/.exec(el.src);if(!x)return '';const n=media.length+1;media.push({n,ext:x[1],data:x[2]});const nw=el.naturalWidth||400,nh=el.naturalHeight||300;let px=+el.getAttribute('width')||nw;px=Math.min(px,textW/15);const cx=Math.round(px*9525),cy=Math.round(cx*nh/nw);
+  return `<w:r><w:drawing><wp:inline><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${n}" name="image${n}"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="${n}" name="image${n}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="img${n}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`}
+ function style(el,s){s={...s};const t=el.tagName,c=el.style;if(t==='B'||t==='STRONG'||t==='TH'||c.fontWeight==='bold'||+c.fontWeight>=600)s.b=1;if(t==='I'||t==='EM'||c.fontStyle==='italic')s.i=1;if(t==='U'||c.textDecoration.includes('underline'))s.u=1;const f=c.fontFamily||el.getAttribute('face');if(f)s.font=f.split(',')[0].replace(/["']/g,'');if(c.fontSize.endsWith('pt'))s.sz=parseFloat(c.fontSize);else if(c.fontSize.endsWith('px'))s.sz=Math.round(parseFloat(c.fontSize)*.75);const hd={H1:20,H2:16,H3:14,H4:12,H5:12,H6:12}[t];if(hd){s.sz=hd;s.b=1}return s}
+ function para(runs,o){let p='';if(o.num)p+=`<w:numPr><w:ilvl w:val="${o.lvl}"/><w:numId w:val="${o.num}"/></w:numPr>`;if(o.al)p+=`<w:jc w:val="${o.al}"/>`;return `<w:p><w:pPr>${p}</w:pPr>${runs}</w:p>`}
+ function blocks(node,s,o){let out='',runs='';const flush=()=>{if(runs){out+=para(runs,o);runs=''}};
+  const inline=(n,s)=>{if(n.nodeType===3){if(n.nodeValue&&!(/^\s*$/.test(n.nodeValue)&&n.nodeValue.includes('\n')))runs+=run(n.nodeValue,s);return}if(n.nodeType!==1)return;const t=n.tagName;
+   if(t==='IMG')runs+=picture(n);else if(t==='BR'){if(n.nextSibling)runs+='<w:r><w:br/></w:r>'}
+   else if(BLOCK.test(t)){flush();out+=block(n,s,o)}else{const st=style(n,s);n.childNodes.forEach(c=>inline(c,st))}};
+  node.childNodes.forEach(n=>inline(n,s));flush();return out}
+ function block(el,s,o){const t=el.tagName;s=style(el,s);
+  const al={center:'center',right:'right',justify:'both'}[el.style.textAlign||el.getAttribute('align')];o={...o,al:al||o.al};
+  if(t==='UL'||t==='OL'){const lvl=o.num?Math.min(o.lvl+1,8):0;lists.push({id:++nums,ol:t==='OL'});return blocks(el,s,{...o,num:nums,lvl})}
+  if(t==='TABLE'){const rows=[...el.rows];const cols=Math.max(1,...rows.map(r=>[...r.cells].reduce((a,c)=>a+c.colSpan,0)));const cw=Math.floor(textW/cols);
+   const bd=['top','left','bottom','right','insideH','insideV'].map(k=>`<w:${k} w:val="single" w:sz="6" w:color="555555"/>`).join('');
+   return `<w:tbl><w:tblPr><w:tblW w:w="${cw*cols}" w:type="dxa"/><w:tblBorders>${bd}</w:tblBorders></w:tblPr><w:tblGrid>${`<w:gridCol w:w="${cw}"/>`.repeat(cols)}</w:tblGrid>`+rows.map(r=>'<w:tr>'+[...r.cells].map(c=>{let body=blocks(c,style(c,s),{al:o.al});if(!body.endsWith('</w:p>'))body+='<w:p/>';return `<w:tc><w:tcPr><w:tcW w:w="${cw*c.colSpan}" w:type="dxa"/>${c.colSpan>1?`<w:gridSpan w:val="${c.colSpan}"/>`:''}</w:tcPr>${body}</w:tc>`}).join('')+'</w:tr>').join('')+'</w:tbl>'}
+  return blocks(el,s,o)||para('',o)}
+ let body=blocks(page,{},{lvl:0});if(!body.endsWith('</w:p>'))body+='<w:p/>';
+ const ns='xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"';
+ const R='http://schemas.openxmlformats.org/officeDocument/2006/relationships/', CT='application/vnd.openxmlformats-officedocument.wordprocessingml.', X='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+ const rels=a=>X+`<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${a}</Relationships>`;
+ const rel=(id,type,target)=>`<Relationship Id="${id}" Type="${R}${type}" Target="${target}"/>`;
+ const lvls=ol=>Array.from({length:9},(_,i)=>`<w:lvl w:ilvl="${i}"><w:start w:val="1"/><w:numFmt w:val="${ol?'decimal':'bullet'}"/><w:lvlText w:val="${ol?'%'+(i+1)+'.':'•'}"/><w:pPr><w:ind w:left="${720*(i+1)}" w:hanging="360"/></w:pPr></w:lvl>`).join('');
+ const z=new JSZip();
+ z.file('[Content_Types].xml',X+`<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Default Extension="jpeg" ContentType="image/jpeg"/><Default Extension="gif" ContentType="image/gif"/><Override PartName="/word/document.xml" ContentType="${CT}document.main+xml"/><Override PartName="/word/styles.xml" ContentType="${CT}styles+xml"/><Override PartName="/word/numbering.xml" ContentType="${CT}numbering+xml"/></Types>`);
+ z.file('_rels/.rels',rels(rel('rId1','officeDocument','word/document.xml')));
+ z.file('word/_rels/document.xml.rels',rels(rel('st','styles','styles.xml')+rel('nu','numbering','numbering.xml')+media.map(i=>rel('img'+i.n,'image',`media/image${i.n}.${i.ext}`)).join('')));
+ z.file('word/styles.xml',X+`<w:styles ${ns}><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Noto Sans Bengali" w:hAnsi="Noto Sans Bengali" w:cs="Noto Sans Bengali"/><w:sz w:val="24"/><w:szCs w:val="24"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="120"/></w:pPr></w:pPrDefault></w:docDefaults></w:styles>`);
+ z.file('word/numbering.xml',X+`<w:numbering ${ns}>`+lists.map(l=>`<w:abstractNum w:abstractNumId="${l.id}">${lvls(l.ol)}</w:abstractNum>`).join('')+lists.map(l=>`<w:num w:numId="${l.id}"><w:abstractNumId w:val="${l.id}"/></w:num>`).join('')+'</w:numbering>');
+ media.forEach(i=>z.file(`word/media/image${i.n}.${i.ext}`,i.data,{base64:true}));
+ z.file('word/document.xml',X+`<w:document ${ns}><w:body>${body}<w:sectPr><w:pgSz w:w="${tw(w)}" w:h="${tw(h)}"${land?' w:orient="landscape"':''}/><w:pgMar w:top="${tw(m)}" w:right="${tw(m)}" w:bottom="${tw(m)}" w:left="${tw(m)}" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>`);
+ return z.generateAsync({type:'blob',mimeType:CT+'document'});
+}
+$('save').onclick=async()=>{if(!window.JSZip)return say('সেভ করার অংশ লোড হয়নি। ইন্টারনেট দেখে আবার খুলুন।');try{const data=await makeDocx();if(downloads){await downloads.save({filename:'SmartWriter.docx',data});say('ফাইল সেভ করার অনুরোধ পাঠানো হয়েছে।')}else{const a=document.createElement('a');a.href=URL.createObjectURL(data);a.download='SmartWriter.docx';a.click();say('ডাউনলোড শুরু করার চেষ্টা করা হয়েছে।')}}catch(e){say('সেভ হয়নি। আবার চেষ্টা করুন।')}};
+</script>
+</body>
+</html>
