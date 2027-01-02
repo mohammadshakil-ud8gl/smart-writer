@@ -20,7 +20,7 @@ button:disabled{opacity:.45}
 #view{display:block;background:#fff}
 #over{position:absolute;left:0;top:0;touch-action:pan-x pan-y}
 #over.drag{touch-action:none}
-#edit{position:fixed;left:0;right:0;bottom:0;z-index:6;background:#fff;border-top:2px solid #1f5fd0;padding:8px}
+#edit,#selbar{position:fixed;left:0;right:0;bottom:0;z-index:6;background:#fff;border-top:2px solid #1f5fd0;padding:8px}
 #text{flex:1;min-width:180px}
 #size{width:80px}
 </style>
@@ -37,6 +37,7 @@ button:disabled{opacity:.45}
   <button data-m="replace" aria-pressed="true">লেখায় চাপ দিয়ে বদলান</button>
   <button data-m="add" aria-pressed="false">নতুন লেখা</button>
   <button data-m="erase" aria-pressed="false">টেনে মুছুন</button>
+  <button data-m="move" aria-pressed="false">বক্স সরান</button>
  </div>
  <div class="row">
   <button id="prev">◀</button><span id="num">০</span><button id="next">▶</button>
@@ -45,6 +46,7 @@ button:disabled{opacity:.45}
  <div id="msg" role="status">একটি PDF খুলুন।</div>
 </header>
 <div id="scroll"><div id="stage"><canvas id="view" width="0" height="0"></canvas><canvas id="over" width="0" height="0"></canvas></div></div>
+<div id="selbar" class="row" hidden><span>বক্সটি টেনে সরান, অথবা</span><button id="del">মুছে ফাঁকা করুন</button><button id="unsel">বাতিল</button></div>
 <div id="edit" class="row" hidden>
  <input id="text" placeholder="নতুন লেখা (খালি রাখলে শুধু মুছবে)">
  <label>সাইজ <input type="number" id="size" min="4" max="96" step="0.5"></label>
@@ -55,19 +57,23 @@ button:disabled{opacity:.45}
 <script>
 const $=id=>document.getElementById(id), say=t=>$('msg').textContent=t, view=$('view'), over=$('over');
 const FONT="'Noto Sans Bengali',sans-serif";
-let bytes=null,doc=null,n=1,zoom=1,mode='replace',edits={},history=[],boxes=[],pending=null,start=null,name='file',turn=0;
+let bytes=null,doc=null,n=1,zoom=1,mode='replace',edits={},history=[],boxes=[],pending=null,start=null,name='file',turn=0,sel=null,drag=null;
+const base=document.createElement("canvas");
 if(window.pdfjsLib)pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
 else say('PDF-এর অংশ লোড হয়নি। ইন্টারনেট চালু করে আবার খুলুন।');
 const count=()=>Object.values(edits).reduce((a,e)=>a+e.length,0);
 function buttons(){$('save').disabled=!doc||!count();$('undo').disabled=!history.length}
 /* edits are stored in page units (scale 1) */
-function paint(ctx,list,s){for(const e of list){ctx.fillStyle=e.bg;if(e.w&&e.h)ctx.fillRect(e.x*s,e.y*s,e.w*s,e.h*s);if(e.text){ctx.fillStyle='#111';ctx.font=(e.size*s)+'px '+FONT;ctx.textBaseline='alphabetic';ctx.fillText(e.text,e.tx*s,e.ty*s)}}}
-function redraw(){const c=over.getContext('2d');c.clearRect(0,0,over.width,over.height);paint(c,edits[n]||[],zoom)}
+function paint(ctx,list,s){for(const e of list){ctx.fillStyle=e.bg;
+ if(e.move){const t=document.createElement('canvas');t.width=Math.max(1,e.w*s);t.height=Math.max(1,e.h*s);t.getContext('2d').drawImage(ctx.canvas,e.x*s,e.y*s,e.w*s,e.h*s,0,0,t.width,t.height);ctx.fillRect(e.x*s,e.y*s,e.w*s,e.h*s);ctx.drawImage(t,(e.x+e.dx)*s,(e.y+e.dy)*s);continue}if(e.w&&e.h)ctx.fillRect(e.x*s,e.y*s,e.w*s,e.h*s);if(e.text){ctx.fillStyle='#111';ctx.font=(e.size*s)+'px '+FONT;ctx.textBaseline='alphabetic';ctx.fillText(e.text,e.tx*s,e.ty*s)}}}
+function frame(r,dx=0,dy=0){const c=over.getContext('2d');c.clearRect(0,0,over.width,over.height);if(r){c.strokeStyle='#1f5fd0';c.lineWidth=2;c.setLineDash([6,4]);c.strokeRect((r.x+dx)*zoom,(r.y+dy)*zoom,r.w*zoom,r.h*zoom)}}
+function redraw(){const c=view.getContext('2d');c.drawImage(base,0,0);paint(c,edits[n]||[],zoom);frame(sel)}
+function pick(r){sel=r;$('selbar').hidden=!r;frame(r)}
 async function show(){if(!doc)return;const mine=++turn,page=await doc.getPage(n),vp=page.getViewport({scale:zoom});
  const tmp=document.createElement('canvas');tmp.width=vp.width;tmp.height=vp.height;
  await page.render({canvasContext:tmp.getContext('2d'),viewport:vp}).promise;
  const tc=await page.getTextContent();if(mine!==turn)return;
- view.width=over.width=tmp.width;view.height=over.height=tmp.height;view.getContext('2d').drawImage(tmp,0,0);
+ view.width=over.width=base.width=tmp.width;view.height=over.height=base.height=tmp.height;base.getContext('2d').drawImage(tmp,0,0);
  boxes=lines(tc,page.getViewport({scale:1}));redraw();$('num').textContent=`পাতা ${n}/${doc.numPages}`}
 /* join neighbouring text pieces; a wide gap starts a new box so columns stay apart */
 function lines(tc,vp){const items=tc.items.filter(i=>i.str.trim()).map(i=>{const t=pdfjsLib.Util.transform(vp.transform,i.transform),h=Math.hypot(t[2],t[3]);return{x:t[4],base:t[5],w:i.width,h}}).sort((a,b)=>Math.abs(a.base-b.base)<2?a.x-b.x:a.base-b.base);
@@ -78,22 +84,28 @@ function paper(x,y){const d=view.getContext('2d').getImageData(Math.max(0,Math.m
 function point(ev){const r=over.getBoundingClientRect();return{x:(ev.clientX-r.left)/zoom,y:(ev.clientY-r.top)/zoom}}
 function add(e){(edits[n]||=[]).push(e);history.push(n);redraw();buttons()}
 function ask(e){pending=e;$('edit').hidden=false;$('text').value='';$('size').value=Math.round(e.size*2)/2;$('text').focus()}
-function close(){pending=null;$('edit').hidden=true}
-over.onpointerdown=ev=>{if(!doc)return;start={...point(ev),cx:ev.clientX,cy:ev.clientY};if(mode==='erase')over.setPointerCapture(ev.pointerId)};
-over.onpointermove=ev=>{if(mode!=='erase'||!start)return;const p=point(ev);redraw();const c=over.getContext('2d');c.strokeStyle='#d02020';c.strokeRect(start.x*zoom,start.y*zoom,(p.x-start.x)*zoom,(p.y-start.y)*zoom)};
-over.onpointercancel=()=>{start=null;redraw()};
-over.onpointerup=ev=>{if(!start)return;const s=start,p=point(ev);start=null;
+function close(){pending=null;$('edit').hidden=true;drag=null;pick(null)}
+const inside=(p,r)=>r&&p.x>=r.x&&p.x<=r.x+r.w&&p.y>=r.y&&p.y<=r.y+r.h;
+const rect=(a,b)=>({x:Math.max(0,Math.min(a.x,b.x)),y:Math.max(0,Math.min(a.y,b.y)),w:Math.abs(b.x-a.x),h:Math.abs(b.y-a.y)});
+over.onpointerdown=ev=>{if(!doc)return;if(mode==='move'){over.setPointerCapture(ev.pointerId);const p=point(ev);drag={p,moving:inside(p,sel)};if(!drag.moving)pick(null);return}start={...point(ev),cx:ev.clientX,cy:ev.clientY};if(mode==='erase')over.setPointerCapture(ev.pointerId)};
+over.onpointermove=ev=>{if(drag){const p=point(ev);if(drag.moving)frame(sel,p.x-drag.p.x,p.y-drag.p.y);else frame(rect(drag.p,p));return}if(mode!=='erase'||!start)return;const p=point(ev);redraw();const c=over.getContext('2d');c.strokeStyle='#d02020';c.strokeRect(start.x*zoom,start.y*zoom,(p.x-start.x)*zoom,(p.y-start.y)*zoom)};
+over.onpointercancel=()=>{start=null;drag=null;redraw()};
+over.onpointerup=ev=>{if(drag){const p=point(ev),d=drag;drag=null;
+ if(d.moving){const dx=p.x-d.p.x,dy=p.y-d.p.y,r=sel;if(Math.hypot(dx,dy)<2)return frame(sel);sel={x:r.x+dx,y:r.y+dy,w:r.w,h:r.h};return add({move:true,...r,dx,dy,bg:paper(r.x-2,r.y-2)})}
+ const r=rect(d.p,p);if(r.w>4&&r.h>4)return pick(r);const b=boxes.find(b=>inside(p,b));return pick(b?{x:b.x,y:b.y,w:b.w,h:b.h}:null)}if(!start)return;const s=start,p=point(ev);start=null;
  if(mode==='erase'){const x=Math.min(s.x,p.x),y=Math.min(s.y,p.y),w=Math.abs(p.x-s.x),h=Math.abs(p.y-s.y);if(w<3||h<3)return redraw();return add({x,y,w,h,bg:paper(x-2,y-2)})}
  if(Math.hypot(ev.clientX-s.cx,ev.clientY-s.cy)>10)return;
  if(mode==='add')return ask({x:0,y:0,w:0,h:0,bg:'#fff',tx:p.x,ty:p.y,size:12});
  const b=boxes.find(b=>p.x>=b.x&&p.x<=b.x+b.w&&p.y>=b.y&&p.y<=b.y+b.h);
  if(!b)return say('এখানে লেখা ধরা যায়নি। "টেনে মুছুন" দিয়ে চেষ্টা করুন।');
  say('');ask({x:b.x,y:b.y,w:b.w,h:b.h,bg:paper(b.x-2,b.y+1),tx:b.x+1,ty:b.base,size:b.size})};
+$('del').onclick=()=>{if(!sel)return;const r=sel;pick(null);add({...r,bg:paper(r.x-2,r.y-2)})};
+$('unsel').onclick=()=>pick(null);
 $('ok').onclick=()=>{if(!pending)return;const e={...pending,text:$('text').value,size:+$('size').value||pending.size};close();if(e.w||e.text)add(e)};
 $('text').onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)$('ok').click()};
 $('cancel').onclick=close;
 $('undo').onclick=()=>{const p=history.pop();if(p){edits[p].pop();n=p;close();show()}buttons()};
-document.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>{mode=b.dataset.m;close();over.classList.toggle('drag',mode==='erase');document.querySelectorAll('[data-m]').forEach(x=>x.setAttribute('aria-pressed',x===b));say({replace:'যে লেখা বদলাতে চান তাতে চাপ দিন।',add:'যেখানে লিখতে চান সেখানে চাপ দিন।',erase:'মুছতে চান এমন জায়গার ওপর আঙুল বা মাউস টানুন।'}[mode])});
+document.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>{mode=b.dataset.m;close();over.classList.toggle('drag',mode==='erase'||mode==='move');document.querySelectorAll('[data-m]').forEach(x=>x.setAttribute('aria-pressed',x===b));say({replace:'যে লেখা বদলাতে চান তাতে চাপ দিন।',add:'যেখানে লিখতে চান সেখানে চাপ দিন।',erase:'মুছতে চান এমন জায়গার ওপর আঙুল বা মাউস টানুন।',move:'যে অংশ সরাবেন তার চারপাশে টেনে বক্স বানান।'}[mode])});
 function go(d){if(!doc)return;const m=Math.min(doc.numPages,Math.max(1,n+d));if(m!==n){n=m;close();show()}}
 $('prev').onclick=()=>go(-1);$('next').onclick=()=>go(1);
 function scale(k){if(!doc)return;zoom=Math.min(3,Math.max(.4,zoom*k));show()}
