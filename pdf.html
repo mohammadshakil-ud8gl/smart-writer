@@ -20,7 +20,7 @@ button:disabled{opacity:.45}
 .view{display:block}
 .over{position:absolute;left:0;top:0;touch-action:pan-x pan-y}
 .drag .over{touch-action:none}
-#edit,#selbar,#sigbar,#clipbar{position:fixed;left:0;right:0;bottom:0;z-index:6;background:#fff;border-top:2px solid #1f5fd0;padding:8px;box-shadow:0 -2px 10px #0002}
+#edit,#selbar,#sigbar,#clipbar,#layerbar{position:fixed;left:0;right:0;bottom:0;z-index:6;background:#fff;border-top:2px solid #1f5fd0;padding:8px;box-shadow:0 -2px 10px #0002}
 #text{flex:1;min-width:180px}
 #size{width:80px}
 #sigpad{border:1px dashed #888;background:#fff;touch-action:none;width:100%;max-width:360px;height:120px;display:block;margin-bottom:6px;border-radius:6px}
@@ -42,6 +42,7 @@ button:disabled{opacity:.45}
   <button data-m="add" aria-pressed="false">নতুন লেখা</button>
   <button data-m="erase" aria-pressed="false">টেনে মুছুন</button>
   <button data-m="move" aria-pressed="false">বক্স সরান</button>
+  <button data-m="layer" aria-pressed="false">লেয়ার সিলেক্ট</button>
   <button data-m="sig" aria-pressed="false">স্বাক্ষর</button>
  </div>
  <div class="row">
@@ -54,13 +55,22 @@ button:disabled{opacity:.45}
 
 <div id="selbar" class="row" hidden>
  <span>বক্সটি টেনে সরান, অথবা</span>
- <button id="cutBtn" style="background:#1f5fd0;color:#fff;border-color:#1f5fd0">কাট করুন (অন্য পাতায় নিন)</button>
+ <label style="border:none;padding:0 4px;min-height:auto"><input type="checkbox" id="cutTransparent" checked> স্বচ্ছ কালি (সাদা বাদ)</label>
+ <button id="cutBtn" style="background:#1f5fd0;color:#fff;border-color:#1f5fd0">কাট লেয়ার (অন্য পাতায় নিন)</button>
  <button id="del">মুছে ফাঁকা করুন</button>
  <button id="unsel">বাতিল</button>
 </div>
 
+<div id="layerbar" class="row" hidden>
+ <span>লেয়ার সিলেক্টেড—টেনে সরান বা সাইজ বদলান:</span>
+ <button id="layBigger">বড় (+)</button>
+ <button id="laySmaller">ছোট (−)</button>
+ <button id="layDelete" style="color:#b00020">লেয়ার মুছুন</button>
+ <button id="layDone">ঠিক আছে</button>
+</div>
+
 <div id="clipbar" class="row" hidden>
- <span>অংশটি কাটা হয়েছে—এবার যেকোনো পাতায় গিয়ে যেখানে বসাবেন সেখানে চাপ দিন।</span>
+ <span>লেয়ার কাটা হয়েছে—যে পাতায় বসাবেন সেখানে চাপ দিন।</span>
  <button id="clipCancel">বাতিল</button>
 </div>
 
@@ -86,26 +96,36 @@ button:disabled{opacity:.45}
 const $=id=>document.getElementById(id), say=t=>$('msg').textContent=t;
 let view,over,pages=[],seen=null;
 const FONT="'Noto Sans Bengali',sans-serif";
-let bytes=null,doc=null,n=1,zoom=1,mode='replace',edits={},history=[],boxes=[],pending=null,start=null,name='file',turn=0,sel=null,drag=null,sigPoint=null,clip=null;
+let bytes=null,doc=null,n=1,zoom=1,mode='replace',edits={},layers={},history=[],boxes=[],pending=null,start=null,name='file',turn=0,sel=null,selLayer=null,drag=null,sigPoint=null,clip=null;
 const RES=Math.min(3,Math.max(2,window.devicePixelRatio||1));
 let base;
 if(window.pdfjsLib)pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
 else say('PDF-এর অংশ লোড হয়নি। ইন্টারনেট চালু করে আবার খুলুন।');
 
-const count=()=>Object.values(edits).reduce((a,e)=>a+e.length,0);
-function buttons(){$('save').disabled=!doc||!count();$('undo').disabled=!history.length;$('splitBtn').disabled=!doc;$('imgBtn').disabled=!doc}
+const countEdits=()=>Object.values(edits).reduce((a,e)=>a+e.length,0);
+const countLayers=()=>Object.values(layers).reduce((a,l)=>a+l.length,0);
+function buttons(){
+ $('save').disabled=!doc||!(countEdits()+countLayers());
+ $('undo').disabled=!history.length;
+ $('splitBtn').disabled=!doc;
+ $('imgBtn').disabled=!doc;
+}
 function saveBlob(blob,filename){const u=URL.createObjectURL(blob),a=document.createElement('a');a.href=u;a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(u),4000)}
+
+const imgCache=new Map();
+function getImg(src,onLoad){
+ if(imgCache.has(src)){const im=imgCache.get(src);if(im.complete)return im}
+ const im=new Image();
+ im.onload=()=>onLoad&&onLoad();
+ im.src=src;
+ imgCache.set(src,im);
+ return im.complete?im:null;
+}
 
 /* edits are stored in page units (scale 1) */
 function paint(ctx,list,s){
  for(const e of list){
   ctx.fillStyle=e.bg||'#fff';
-  if(e.img){
-   const im=new Image();im.src=e.img;
-   if(im.complete)ctx.drawImage(im,e.x*s,e.y*s,e.w*s,e.h*s);
-   else im.onload=()=>ctx.drawImage(im,e.x*s,e.y*s,e.w*s,e.h*s);
-   continue;
-  }
   if(e.move){
    const R=Math.round,x=R(e.x*s),y=R(e.y*s),w=Math.max(1,R(e.w*s)),h=Math.max(1,R(e.h*s)),t=document.createElement('canvas');
    t.width=w;t.height=h;t.getContext('2d').drawImage(ctx.canvas,x,y,w,h,0,0,w,h);
@@ -115,16 +135,34 @@ function paint(ctx,list,s){
   if(e.text){ctx.fillStyle='#111';ctx.font=(e.size*s)+'px '+FONT;ctx.textBaseline='alphabetic';ctx.fillText(e.text,e.tx*s,e.ty*s)}
  }
 }
-async function paintAsync(ctx,list,s){
- for(const e of list){
-  if(e.img){await new Promise(r=>{const im=new Image();im.onload=()=>{ctx.drawImage(im,e.x*s,e.y*s,e.w*s,e.h*s);r()};im.onerror=r;im.src=e.img})}
-  else paint(ctx,[e],s);
+function paintLayers(ctx,list,s){
+ for(const l of list){
+  const im=getImg(l.img,()=>redraw());
+  if(im)ctx.drawImage(im,l.x*s,l.y*s,l.w*s,l.h*s);
  }
 }
-function frame(r,dx=0,dy=0){if(!over||!over.width)return;const c=over.getContext('2d');c.setTransform(RES,0,0,RES,0,0);c.clearRect(0,0,over.width,over.height);if(r){c.strokeStyle='#1f5fd0';c.lineWidth=2;c.setLineDash([6,4]);c.strokeRect((r.x+dx)*zoom,(r.y+dy)*zoom,r.w*zoom,r.h*zoom)}}
+async function paintAsync(ctx,editList,layerList,s){
+ paint(ctx,editList||[],s);
+ for(const l of (layerList||[])){
+  await new Promise(r=>{const im=new Image();im.onload=()=>{ctx.drawImage(im,l.x*s,l.y*s,l.w*s,l.h*s);r()};im.onerror=r;im.src=l.img});
+ }
+}
+
+function frame(r,dx=0,dy=0){
+ if(!over||!over.width)return;
+ const c=over.getContext('2d');c.setTransform(RES,0,0,RES,0,0);c.clearRect(0,0,over.width,over.height);
+ if(r){c.strokeStyle='#1f5fd0';c.lineWidth=2;c.setLineDash([6,4]);c.strokeRect((r.x+dx)*zoom,(r.y+dy)*zoom,r.w*zoom,r.h*zoom)}
+ if(selLayer){
+  const l=selLayer;
+  c.strokeStyle='#0d9488';c.lineWidth=2.5;c.setLineDash([4,3]);
+  c.strokeRect(l.x*zoom,l.y*zoom,l.w*zoom,l.h*zoom);
+ }
+}
 function redraw(){if(!view)return;paintPage(pages[n-1]);frame(sel)}
 function pick(r){sel=r;$('selbar').hidden=!r||!!clip;frame(r)}
+function pickLayer(l){selLayer=l;$('layerbar').hidden=!l;frame(sel)}
 function activate(g){n=g.n;view=g.view;over=g.over;base=g.base;boxes=g.boxes;$('num').value=n}
+
 async function render(g){
  if(g.state)return;g.state=1;const mine=turn,page=await doc.getPage(g.n),vp=page.getViewport({scale:zoom*RES});
  const tmp=document.createElement('canvas');tmp.width=vp.width;tmp.height=vp.height;
@@ -134,8 +172,15 @@ async function render(g){
  g.view.style.width=g.over.style.width=tmp.width/RES+'px';g.view.style.height=g.over.style.height=tmp.height/RES+'px';
  g.base.getContext('2d').drawImage(tmp,0,0);g.boxes=lines(tc,page.getViewport({scale:1}));g.state=2;paintPage(g);
 }
-function paintPage(g){if(g.state!==2)return;const c=g.view.getContext('2d');c.drawImage(g.base,0,0);paint(c,edits[g.n]||[],zoom*RES)}
-function unload(g){if(g.state!==2)return;if(g.view===view&&(sel||pending||drag||start||sigPoint))return;g.view.width=g.over.width=g.base.width=0;g.view.height=g.over.height=g.base.height=0;g.state=0}
+function paintPage(g){
+ if(g.state!==2)return;
+ const c=g.view.getContext('2d');
+ c.drawImage(g.base,0,0);
+ paint(c,edits[g.n]||[],zoom*RES);
+ paintLayers(c,layers[g.n]||[],zoom*RES);
+}
+function unload(g){if(g.state!==2)return;if(g.view===view&&(sel||selLayer||pending||drag||start||sigPoint))return;g.view.width=g.over.width=g.base.width=0;g.view.height=g.over.height=g.base.height=0;g.state=0}
+
 async function layout(){
  const mine=++turn,keep=n,first=await doc.getPage(1),vp=first.getViewport({scale:zoom});if(mine!==turn)return;
  seen?.disconnect();close();$('scroll').textContent='';pages=[];
@@ -149,8 +194,9 @@ async function layout(){
  $('total').textContent='/ '+doc.numPages;$('num').max=doc.numPages;jump(keep);
 }
 function jump(p){p=Math.min(doc.numPages,Math.max(1,p||1));close();activate(pages[p-1]);scrollTo(0,pages[p-1].div.offsetTop-document.querySelector('header').offsetHeight-4)}
-addEventListener('scroll',()=>{if(!pages.length||sel||pending||drag||start||sigPoint||document.activeElement===$('num'))return;const y=document.querySelector('header').offsetHeight+60;
+addEventListener('scroll',()=>{if(!pages.length||sel||selLayer||pending||drag||start||sigPoint||document.activeElement===$('num'))return;const y=document.querySelector('header').offsetHeight+60;
  let lo=0,hi=pages.length-1;while(lo<hi){const m=(lo+hi)>>1;pages[m].div.getBoundingClientRect().bottom<y?lo=m+1:hi=m}$('num').value=lo+1},{passive:true});
+
 function lines(tc,vp){
  const items=tc.items.filter(i=>i.str.trim()).map(i=>{const t=pdfjsLib.Util.transform(vp.transform,i.transform),h=Math.hypot(t[2],t[3]);return{x:t[4],base:t[5],w:i.width,h}}).sort((a,b)=>Math.abs(a.base-b.base)<2?a.x-b.x:a.base-b.base);
  const out=[];for(const i of items){const l=out[out.length-1];if(l&&Math.abs(l.base-i.base)<2&&i.x-(l.x+l.w)<l.h*.8){l.w=Math.max(l.w,i.x+i.w-l.x);l.h=Math.max(l.h,i.h)}else out.push({...i})}
@@ -158,13 +204,26 @@ function lines(tc,vp){
 }
 function paper(x,y){const d=view.getContext('2d').getImageData(Math.max(0,Math.min(view.width-1,x*zoom*RES)),Math.max(0,Math.min(view.height-1,y*zoom*RES)),1,1).data;return d[0]+d[1]+d[2]<450?'#fff':`rgb(${d[0]},${d[1]},${d[2]})`}
 function point(ev){const r=over.getBoundingClientRect();return{x:(ev.clientX-r.left)/zoom,y:(ev.clientY-r.top)/zoom}}
-function add(e){(edits[n]||=[]).push(e);history.push(n);redraw();buttons()}
+function addEdit(e){(edits[n]||=[]).push(e);history.push({p:n,type:'edit'});redraw();buttons()}
+function addLayer(l){(layers[n]||=[]).push(l);history.push({p:n,type:'layer'});redraw();buttons()}
 function ask(e){pending=e;$('edit').hidden=false;$('text').value='';$('size').value=Math.round(e.size*2)/2;$('text').focus()}
-function close(){pending=null;sigPoint=null;$('edit').hidden=true;$('sigbar').hidden=true;drag=null;pick(null)}
+function close(){pending=null;sigPoint=null;$('edit').hidden=true;$('sigbar').hidden=true;drag=null;pick(null);pickLayer(null)}
 const inside=(p,r)=>r&&p.x>=r.x&&p.x<=r.x+r.w&&p.y>=r.y&&p.y<=r.y+r.h;
 const rect=(a,b)=>({x:Math.max(0,Math.min(a.x,b.x)),y:Math.max(0,Math.min(a.y,b.y)),w:Math.abs(b.x-a.x),h:Math.abs(b.y-a.y)});
 
-/* Cut to another page */
+/* Remove bright/white background so layer text sits over tables more cleanly */
+function makeTransparent(srcCanvas){
+ const c=document.createElement('canvas');c.width=srcCanvas.width;c.height=srcCanvas.height;
+ const ctx=c.getContext('2d');ctx.drawImage(srcCanvas,0,0);
+ const img=ctx.getImageData(0,0,c.width,c.height),d=img.data;
+ for(let i=0;i<d.length;i+=4){
+  if(d[i]>225&&d[i+1]>225&&d[i+2]>225)d[i+3]=0;
+ }
+ ctx.putImageData(img,0,0);
+ return c.toDataURL('image/png');
+}
+
+/* Cut selected box into a floating layer */
 $('cutBtn').onclick=()=>{
  if(!sel)return;
  const r=sel,s=zoom*RES;
@@ -172,13 +231,25 @@ $('cutBtn').onclick=()=>{
  tmp.width=Math.max(1,Math.round(r.w*s));
  tmp.height=Math.max(1,Math.round(r.h*s));
  tmp.getContext('2d').drawImage(view,Math.round(r.x*s),Math.round(r.y*s),tmp.width,tmp.height,0,0,tmp.width,tmp.height);
- clip={img:tmp.toDataURL('image/png'),w:r.w,h:r.h};
+ const img=$('cutTransparent').checked?makeTransparent(tmp):tmp.toDataURL('image/png');
+ clip={img,w:r.w,h:r.h};
  pick(null);
- add({x:r.x,y:r.y,w:r.w,h:r.h,bg:paper(r.x-2,r.y-2)});
+ addEdit({x:r.x,y:r.y,w:r.w,h:r.h,bg:paper(r.x-2,r.y-2)});
  $('clipbar').hidden=false;
- say('অংশটি কাটা হয়েছে—এবার যে পাতায় বসাবেন সেখানে চাপ দিন।');
+ say('লেয়ার কাটা হয়েছে—যে পাতায় বসাবেন সেখানে চাপ দিন।');
 };
 $('clipCancel').onclick=()=>{clip=null;$('clipbar').hidden=true;say('পেস্ট বাতিল করা হয়েছে।')};
+
+/* Layer toolbar controls */
+$('layBigger').onclick=()=>{if(!selLayer)return;selLayer.w*=1.12;selLayer.h*=1.12;redraw()};
+$('laySmaller').onclick=()=>{if(!selLayer)return;selLayer.w/=1.12;selLayer.h/=1.12;redraw()};
+$('layDelete').onclick=()=>{
+ if(!selLayer)return;
+ const list=layers[n]||[];const idx=list.indexOf(selLayer);
+ if(idx>=0)list.splice(idx,1);
+ pickLayer(null);redraw();buttons();
+};
+$('layDone').onclick=()=>pickLayer(null);
 
 /* Signature pad */
 const sctx=$('sigpad').getContext('2d');sctx.lineWidth=2.5;sctx.lineCap='round';sctx.strokeStyle='#111';let drawing=false;
@@ -187,7 +258,13 @@ $('sigpad').onpointermove=e=>{if(!drawing)return;const r=$('sigpad').getBounding
 addEventListener('pointerup',()=>drawing=false);
 $('sigClear').onclick=()=>sctx.clearRect(0,0,$('sigpad').width,$('sigpad').height);
 $('sigCancel').onclick=close;
-$('sigOk').onclick=()=>{if(!sigPoint)return;const img=$('sigpad').toDataURL('image/png'),p=sigPoint;close();add({img,x:p.x,y:p.y,w:120,h:44})};
+$('sigOk').onclick=()=>{if(!sigPoint)return;const img=$('sigpad').toDataURL('image/png'),p=sigPoint;close();addLayer({img,x:p.x,y:p.y,w:120,h:44})};
+
+function findLayerAt(p){
+ const list=layers[n]||[];
+ for(let i=list.length-1;i>=0;i--)if(inside(p,list[i]))return list[i];
+ return null;
+}
 
 function bind(g){
  const over=g.over;
@@ -195,39 +272,79 @@ function bind(g){
   if(!doc||g.state!==2)return;
   if(view!==g.view){close();activate(g)}
   $('num').value=g.n;
-  /* If user has a cut item, tapping anywhere on ANY page pastes it there */
+  const p=point(ev);
+
   if(clip){
-   const p=point(ev),c=clip;clip=null;$('clipbar').hidden=true;
-   add({img:c.img,x:p.x,y:p.y,w:c.w,h:c.h});
-   say(`পাতা ${g.n}-এ বসানো হয়েছে।`);
+   const c=clip;clip=null;$('clipbar').hidden=true;
+   const newLayer={img:c.img,x:p.x,y:p.y,w:c.w,h:c.h};
+   addLayer(newLayer);
+   pickLayer(newLayer);
+   say(`পাতা ${g.n}-এ লেয়ার বসেছে—টেনে সরান বা সাইজ ঠিক করুন।`);
    return;
   }
-  if(mode==='move'){over.setPointerCapture(ev.pointerId);const p=point(ev);drag={p,moving:inside(p,sel)};if(!drag.moving)pick(null);return}
-  start={...point(ev),cx:ev.clientX,cy:ev.clientY};
+
+  if(mode==='layer'){
+   const hit=findLayerAt(p);
+   pickLayer(hit);
+   if(hit){over.setPointerCapture(ev.pointerId);drag={type:'layer',p,ox:hit.x,oy:hit.y}}
+   return;
+  }
+
+  if(mode==='move'){
+   const hitLayer=findLayerAt(p);
+   if(hitLayer){
+    pick(null);pickLayer(hitLayer);
+    over.setPointerCapture(ev.pointerId);
+    drag={type:'layer',p,ox:hitLayer.x,oy:hitLayer.y};
+    return;
+   }
+   over.setPointerCapture(ev.pointerId);
+   drag={type:'box',p,moving:inside(p,sel)};
+   if(!drag.moving)pick(null);
+   return;
+  }
+
+  start={...p,cx:ev.clientX,cy:ev.clientY};
   if(mode==='erase')over.setPointerCapture(ev.pointerId);
  };
+
  over.onpointermove=ev=>{
   if(view!==g.view)return;
-  if(drag){const p=point(ev);if(drag.moving)frame(sel,p.x-drag.p.x,p.y-drag.p.y);else frame(rect(drag.p,p));return}
-  if(mode!=='erase'||!start)return;
-  const p=point(ev);redraw();const c=over.getContext('2d');c.setTransform(RES,0,0,RES,0,0);c.setLineDash([]);c.strokeStyle='#d02020';c.strokeRect(start.x*zoom,start.y*zoom,(p.x-start.x)*zoom,(p.y-start.y)*zoom);
- };
- over.onpointercancel=()=>{start=null;drag=null;redraw()};
- over.onpointerup=ev=>{
+  const p=point(ev);
   if(drag){
-   const p=point(ev),d=drag;drag=null;
+   if(drag.type==='layer'&&selLayer){
+    selLayer.x=drag.ox+(p.x-drag.p.x);
+    selLayer.y=drag.oy+(p.y-drag.p.y);
+    redraw();
+   }else if(drag.type==='box'){
+    if(drag.moving)frame(sel,p.x-drag.p.x,p.y-drag.p.y);
+    else frame(rect(drag.p,p));
+   }
+   return;
+  }
+  if(mode!=='erase'||!start)return;
+  redraw();const c=over.getContext('2d');c.setTransform(RES,0,0,RES,0,0);c.setLineDash([]);c.strokeStyle='#d02020';c.strokeRect(start.x*zoom,start.y*zoom,(p.x-start.x)*zoom,(p.y-start.y)*zoom);
+ };
+
+ over.onpointercancel=()=>{start=null;drag=null;redraw()};
+
+ over.onpointerup=ev=>{
+  const p=point(ev);
+  if(drag){
+   const d=drag;drag=null;
+   if(d.type==='layer')return;
    if(d.moving){
     const dx=p.x-d.p.x,dy=p.y-d.p.y,r=sel;if(Math.hypot(dx,dy)<2)return frame(sel);
     const list=edits[n]||[],last=list[list.length-1];
     if(r.op&&r.op===last&&last.move){last.dx+=dx;last.dy+=dy;sel={...r,x:r.x+dx,y:r.y+dy};return redraw()}
     const op={move:true,x:r.x,y:r.y,w:r.w,h:r.h,dx,dy,bg:paper(r.x-2,r.y-2)};
-    sel={x:r.x+dx,y:r.y+dy,w:r.w,h:r.h,op};return add(op);
+    sel={x:r.x+dx,y:r.y+dy,w:r.w,h:r.h,op};return addEdit(op);
    }
    const r=rect(d.p,p);if(r.w>4&&r.h>4)return pick(r);
    const b=boxes.find(b=>inside(p,b));return pick(b?{x:b.x,y:b.y,w:b.w,h:b.h}:null);
   }
-  if(!start)return;const s=start,p=point(ev);start=null;
-  if(mode==='erase'){const x=Math.min(s.x,p.x),y=Math.min(s.y,p.y),w=Math.abs(p.x-s.x),h=Math.abs(p.y-s.y);if(w<3||h<3)return redraw();return add({x,y,w,h,bg:paper(x-2,y-2)})}
+  if(!start)return;const s=start;start=null;
+  if(mode==='erase'){const x=Math.min(s.x,p.x),y=Math.min(s.y,p.y),w=Math.abs(p.x-s.x),h=Math.abs(p.y-s.y);if(w<3||h<3)return redraw();return addEdit({x,y,w,h,bg:paper(x-2,y-2)})}
   if(Math.hypot(ev.clientX-s.cx,ev.clientY-s.cy)>10)return;
   if(mode==='sig'){sigPoint=p;$('sigbar').hidden=false;return}
   if(mode==='add')return ask({x:0,y:0,w:0,h:0,bg:'#fff',tx:p.x,ty:p.y,size:12});
@@ -237,18 +354,33 @@ function bind(g){
  };
 }
 
-$('del').onclick=()=>{if(!sel)return;const r=sel;pick(null);add({...r,bg:paper(r.x-2,r.y-2)})};
+$('del').onclick=()=>{if(!sel)return;const r=sel;pick(null);addEdit({...r,bg:paper(r.x-2,r.y-2)})};
 $('unsel').onclick=()=>pick(null);
-$('ok').onclick=()=>{if(!pending)return;const e={...pending,text:$('text').value,size:+$('size').value||pending.size};close();if(e.w||e.text)add(e)};
+$('ok').onclick=()=>{if(!pending)return;const e={...pending,text:$('text').value,size:+$('size').value||pending.size};close();if(e.w||e.text)addEdit(e)};
 $('text').onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)$('ok').click()};
 $('cancel').onclick=close;
-$('undo').onclick=()=>{const p=history.pop();if(p&&edits[p]?.length){edits[p].pop();close();if(p!==+$('num').value)jump(p);else activate(pages[p-1]);redraw()}buttons()};
+
+$('undo').onclick=()=>{
+ const item=history.pop();if(!item)return;
+ if(item.type==='layer'&&layers[item.p]?.length)layers[item.p].pop();
+ else if(edits[item.p]?.length)edits[item.p].pop();
+ close();
+ if(item.p!==+$('num').value)jump(item.p);else activate(pages[item.p-1]);
+ redraw();buttons();
+};
 
 document.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>{
  mode=b.dataset.m;close();
- $('scroll').classList.toggle('drag',mode==='erase'||mode==='move');
+ $('scroll').classList.toggle('drag',mode==='erase'||mode==='move'||mode==='layer');
  document.querySelectorAll('[data-m]').forEach(x=>x.setAttribute('aria-pressed',x===b));
- say({replace:'যে লেখা বদলাতে চান তাতে চাপ দিন।',add:'যেখানে লিখতে চান সেখানে চাপ দিন।',erase:'মুছতে চান এমন জায়গার ওপর আঙুল বা মাউস টানুন।',move:'বক্স বানিয়ে টেনে সরান অথবা "কাট করুন" চেপে অন্য পাতায় নিন।',sig:'যেখানে স্বাক্ষর বসাবেন সেখানে চাপ দিন।'}[mode]);
+ say({
+  replace:'যে লেখা বদলাতে চান তাতে চাপ দিন।',
+  add:'যেখানে লিখতে চান সেখানে চাপ দিন।',
+  erase:'মুছতে চান এমন জায়গার ওপর আঙুল বা মাউস টানুন।',
+  move:'বক্স বানিয়ে কাট করুন অথবা লেয়ার টেনে সরান।',
+  layer:'আগে বসানো লেয়ারে চাপ দিয়ে সিলেক্ট ও টেনে সরান।',
+  sig:'যেখানে স্বাক্ষর বসাবেন সেখানে চাপ দিন।'
+ }[mode]);
 });
 
 function go(d){if(doc)jump(+$('num').value+d)}
@@ -260,7 +392,7 @@ $('file').onchange=async ev=>{
  const f=ev.target.files[0];ev.target.value='';if(!f||!window.pdfjsLib)return;
  try{
   const data=new Uint8Array(await f.arrayBuffer()),d=await pdfjsLib.getDocument({data:data.slice()}).promise;
-  doc=d;bytes=data;name=f.name.replace(/\.pdf$/i,'');n=1;edits={};history=[];clip=null;$('clipbar').hidden=true;close();
+  doc=d;bytes=data;name=f.name.replace(/\.pdf$/i,'');n=1;edits={};layers={};history=[];clip=null;$('clipbar').hidden=true;close();
   const w=(await d.getPage(1)).getViewport({scale:1}).width;zoom=Math.min(1.5,Math.max(.4,(innerWidth-24)/w));
   await layout();buttons();say('যে লেখা বদলাতে চান তাতে চাপ দিন।');
  }catch(e){say('এই PDF খোলা গেল না। পাসওয়ার্ড দেওয়া ফাইল এখানে খোলে না।')}
@@ -272,13 +404,17 @@ $('save').onclick=async()=>{
  try{
   const src=await PDFLib.PDFDocument.load(bytes),out=await PDFLib.PDFDocument.create();await document.fonts.ready;
   for(let p=1;p<=doc.numPages;p++){
-   if(!edits[p]?.length){const [c]=await out.copyPages(src,[p-1]);out.addPage(c);continue}
+   const hasE=edits[p]?.length,hasL=layers[p]?.length;
+   if(!hasE&&!hasL){const [c]=await out.copyPages(src,[p-1]);out.addPage(c);continue}
    const page=await doc.getPage(p),baseVp=page.getViewport({scale:1}),vp=page.getViewport({scale:2.5});
    const c=document.createElement('canvas');c.width=vp.width;c.height=vp.height;const ctx=c.getContext('2d');
-   await page.render({canvasContext:ctx,viewport:vp,intent:'print'}).promise;await paintAsync(ctx,edits[p],2.5);
-   const img=await out.embedJpg(c.toDataURL('image/jpeg',.92));out.addPage([baseVp.width,baseVp.height]).drawImage(img,{x:0,y:0,width:baseVp.width,height:baseVp.height});
+   await page.render({canvasContext:ctx,viewport:vp,intent:'print'}).promise;
+   await paintAsync(ctx,edits[p],layers[p],2.5);
+   const img=await out.embedJpg(c.toDataURL('image/jpeg',.92));
+   out.addPage([baseVp.width,baseVp.height]).drawImage(img,{x:0,y:0,width:baseVp.width,height:baseVp.height});
   }
-  saveBlob(new Blob([await out.save()],{type:'application/pdf'}),name+'-edited.pdf');say('নতুন PDF ডাউনলোড হচ্ছে। আসল ফাইল অপরিবর্তিত আছে।');
+  saveBlob(new Blob([await out.save()],{type:'application/pdf'}),name+'-edited.pdf');
+  say('নতুন PDF ডাউনলোড হচ্ছে। আসল ফাইল অপরিবর্তিত আছে।');
  }catch(e){say('সেভ হয়নি। ফাইলটি সুরক্ষিত (locked) কি না দেখুন।')}
  buttons();
 };
@@ -310,7 +446,8 @@ $('imgBtn').onclick=async()=>{
  if(!doc)return;say('ছবি তৈরি হচ্ছে...');
  try{
   const page=await doc.getPage(n),vp=page.getViewport({scale:2.5}),c=document.createElement('canvas');c.width=vp.width;c.height=vp.height;const ctx=c.getContext('2d');
-  await page.render({canvasContext:ctx,viewport:vp,intent:'print'}).promise;if(edits[n]?.length)await paintAsync(ctx,edits[n],2.5);
+  await page.render({canvasContext:ctx,viewport:vp,intent:'print'}).promise;
+  await paintAsync(ctx,edits[n],layers[n],2.5);
   c.toBlob(b=>{saveBlob(b,`${name}-page-${n}.png`);say(`পাতা ${n} ছবি হিসেবে ডাউনলোড হচ্ছে।`)},'image/png');
  }catch(e){say('ছবি তৈরি হয়নি।')}
 };
