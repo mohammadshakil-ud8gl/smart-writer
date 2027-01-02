@@ -20,10 +20,10 @@ button:disabled{opacity:.45}
 .view{display:block}
 .over{position:absolute;left:0;top:0;touch-action:pan-x pan-y}
 .drag .over{touch-action:none}
-#edit,#selbar,#sigbar{position:fixed;left:0;right:0;bottom:0;z-index:6;background:#fff;border-top:2px solid #1f5fd0;padding:10px;box-shadow:0 -2px 10px #0002}
+#edit,#selbar,#sigbar,#clipbar{position:fixed;left:0;right:0;bottom:0;z-index:6;background:#fff;border-top:2px solid #1f5fd0;padding:8px;box-shadow:0 -2px 10px #0002}
 #text{flex:1;min-width:180px}
 #size{width:80px}
-#sigpad{border:1px dashed #888;background:#fff;touch-action:none;width:100%;max-width:360px;height:130px;display:block;margin-bottom:8px;border-radius:6px}
+#sigpad{border:1px dashed #888;background:#fff;touch-action:none;width:100%;max-width:360px;height:120px;display:block;margin-bottom:6px;border-radius:6px}
 </style>
 </head>
 <body>
@@ -48,18 +48,31 @@ button:disabled{opacity:.45}
   <button id="prev">◀</button><input id="num" type="number" min="1" value="1" aria-label="পাতার নম্বর" style="width:70px"><span id="total">/ 0</span><button id="next">▶</button>
   <button id="minus" aria-label="ছোট করুন">−</button><button id="plus" aria-label="বড় করুন">+</button>
  </div>
- <div id="msg" role="status">একটি PDF খুলুন অথবা "PDF জোড়া দিন" চাপুন।</div>
+ <div id="msg" role="status">একটি PDF খুলুন।</div>
 </header>
 <div id="scroll"></div>
-<div id="selbar" class="row" hidden><span>বক্সটি টেনে সরান, অথবা</span><button id="del">মুছে ফাঁকা করুন</button><button id="unsel">বাতিল</button></div>
+
+<div id="selbar" class="row" hidden>
+ <span>বক্সটি টেনে সরান, অথবা</span>
+ <button id="cutBtn" style="background:#1f5fd0;color:#fff;border-color:#1f5fd0">কাট করুন (অন্য পাতায় নিন)</button>
+ <button id="del">মুছে ফাঁকা করুন</button>
+ <button id="unsel">বাতিল</button>
+</div>
+
+<div id="clipbar" class="row" hidden>
+ <span>অংশটি কাটা হয়েছে—এবার যেকোনো পাতায় গিয়ে যেখানে বসাবেন সেখানে চাপ দিন।</span>
+ <button id="clipCancel">বাতিল</button>
+</div>
+
 <div id="edit" class="row" hidden>
  <input id="text" placeholder="নতুন লেখা (খালি রাখলে শুধু মুছবে)">
  <label>সাইজ <input type="number" id="size" min="4" max="96" step="0.5"></label>
  <button id="ok">ঠিক আছে</button><button id="cancel">বাতিল</button>
 </div>
+
 <div id="sigbar" hidden>
- <div style="margin-bottom:4px;font-size:13px">নিচে আপনার স্বাক্ষর আঁকুন:</div>
- <canvas id="sigpad" width="360" height="130"></canvas>
+ <div style="font-size:13px;margin-bottom:4px">নিচে স্বাক্ষর আঁকুন:</div>
+ <canvas id="sigpad" width="360" height="120"></canvas>
  <div class="row">
   <button id="sigClear">মুছুন</button>
   <button id="sigOk">বসান</button>
@@ -73,33 +86,24 @@ button:disabled{opacity:.45}
 const $=id=>document.getElementById(id), say=t=>$('msg').textContent=t;
 let view,over,pages=[],seen=null;
 const FONT="'Noto Sans Bengali',sans-serif";
-let bytes=null,doc=null,n=1,zoom=1,mode='replace',edits={},history=[],boxes=[],pending=null,start=null,name='file',turn=0,sel=null,drag=null,sigPoint=null;
+let bytes=null,doc=null,n=1,zoom=1,mode='replace',edits={},history=[],boxes=[],pending=null,start=null,name='file',turn=0,sel=null,drag=null,sigPoint=null,clip=null;
 const RES=Math.min(3,Math.max(2,window.devicePixelRatio||1));
 let base;
 if(window.pdfjsLib)pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
 else say('PDF-এর অংশ লোড হয়নি। ইন্টারনেট চালু করে আবার খুলুন।');
 
 const count=()=>Object.values(edits).reduce((a,e)=>a+e.length,0);
-function buttons(){
- $('save').disabled=!doc||!count();
- $('undo').disabled=!history.length;
- $('splitBtn').disabled=!doc;
- $('imgBtn').disabled=!doc;
-}
-function downloadBlob(blob,filename){
- const url=URL.createObjectURL(blob);
- const a=document.createElement('a');
- a.href=url;a.download=filename;a.click();
- setTimeout(()=>URL.revokeObjectURL(url),4000);
-}
+function buttons(){$('save').disabled=!doc||!count();$('undo').disabled=!history.length;$('splitBtn').disabled=!doc;$('imgBtn').disabled=!doc}
+function saveBlob(blob,filename){const u=URL.createObjectURL(blob),a=document.createElement('a');a.href=u;a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(u),4000)}
+
 /* edits are stored in page units (scale 1) */
 function paint(ctx,list,s){
  for(const e of list){
   ctx.fillStyle=e.bg||'#fff';
   if(e.img){
-   const im=new Image();
-   im.src=e.img;
+   const im=new Image();im.src=e.img;
    if(im.complete)ctx.drawImage(im,e.x*s,e.y*s,e.w*s,e.h*s);
+   else im.onload=()=>ctx.drawImage(im,e.x*s,e.y*s,e.w*s,e.h*s);
    continue;
   }
   if(e.move){
@@ -108,24 +112,18 @@ function paint(ctx,list,s){
    ctx.fillRect(x,y,w,h);ctx.drawImage(t,x+R(e.dx*s),y+R(e.dy*s));continue;
   }
   if(e.w&&e.h)ctx.fillRect(e.x*s,e.y*s,e.w*s,e.h*s);
-  if(e.text){
-   ctx.fillStyle='#111';ctx.font=(e.size*s)+'px '+FONT;ctx.textBaseline='alphabetic';ctx.fillText(e.text,e.tx*s,e.ty*s);
-  }
+  if(e.text){ctx.fillStyle='#111';ctx.font=(e.size*s)+'px '+FONT;ctx.textBaseline='alphabetic';ctx.fillText(e.text,e.tx*s,e.ty*s)}
  }
 }
-function paintAsync(ctx,list,s){
- return new Promise(async resolve=>{
-  for(const e of list){
-   if(e.img){
-    await new Promise(res=>{const im=new Image();im.onload=()=>{ctx.drawImage(im,e.x*s,e.y*s,e.w*s,e.h*s);res()};im.onerror=res;im.src=e.img});
-   }else paint(ctx,[e],s);
-  }
-  resolve();
- });
+async function paintAsync(ctx,list,s){
+ for(const e of list){
+  if(e.img){await new Promise(r=>{const im=new Image();im.onload=()=>{ctx.drawImage(im,e.x*s,e.y*s,e.w*s,e.h*s);r()};im.onerror=r;im.src=e.img})}
+  else paint(ctx,[e],s);
+ }
 }
 function frame(r,dx=0,dy=0){if(!over||!over.width)return;const c=over.getContext('2d');c.setTransform(RES,0,0,RES,0,0);c.clearRect(0,0,over.width,over.height);if(r){c.strokeStyle='#1f5fd0';c.lineWidth=2;c.setLineDash([6,4]);c.strokeRect((r.x+dx)*zoom,(r.y+dy)*zoom,r.w*zoom,r.h*zoom)}}
 function redraw(){if(!view)return;paintPage(pages[n-1]);frame(sel)}
-function pick(r){sel=r;$('selbar').hidden=!r;frame(r)}
+function pick(r){sel=r;$('selbar').hidden=!r||!!clip;frame(r)}
 function activate(g){n=g.n;view=g.view;over=g.over;base=g.base;boxes=g.boxes;$('num').value=n}
 async function render(g){
  if(g.state)return;g.state=1;const mine=turn,page=await doc.getPage(g.n),vp=page.getViewport({scale:zoom*RES});
@@ -153,7 +151,6 @@ async function layout(){
 function jump(p){p=Math.min(doc.numPages,Math.max(1,p||1));close();activate(pages[p-1]);scrollTo(0,pages[p-1].div.offsetTop-document.querySelector('header').offsetHeight-4)}
 addEventListener('scroll',()=>{if(!pages.length||sel||pending||drag||start||sigPoint||document.activeElement===$('num'))return;const y=document.querySelector('header').offsetHeight+60;
  let lo=0,hi=pages.length-1;while(lo<hi){const m=(lo+hi)>>1;pages[m].div.getBoundingClientRect().bottom<y?lo=m+1:hi=m}$('num').value=lo+1},{passive:true});
-
 function lines(tc,vp){
  const items=tc.items.filter(i=>i.str.trim()).map(i=>{const t=pdfjsLib.Util.transform(vp.transform,i.transform),h=Math.hypot(t[2],t[3]);return{x:t[4],base:t[5],w:i.width,h}}).sort((a,b)=>Math.abs(a.base-b.base)<2?a.x-b.x:a.base-b.base);
  const out=[];for(const i of items){const l=out[out.length-1];if(l&&Math.abs(l.base-i.base)<2&&i.x-(l.x+l.w)<l.h*.8){l.w=Math.max(l.w,i.x+i.w-l.x);l.h=Math.max(l.h,i.h)}else out.push({...i})}
@@ -167,21 +164,30 @@ function close(){pending=null;sigPoint=null;$('edit').hidden=true;$('sigbar').hi
 const inside=(p,r)=>r&&p.x>=r.x&&p.x<=r.x+r.w&&p.y>=r.y&&p.y<=r.y+r.h;
 const rect=(a,b)=>({x:Math.max(0,Math.min(a.x,b.x)),y:Math.max(0,Math.min(a.y,b.y)),w:Math.abs(b.x-a.x),h:Math.abs(b.y-a.y)});
 
-/* Signature pad logic */
-const sctx=$('sigpad').getContext('2d');
-sctx.lineWidth=2.5;sctx.lineCap='round';sctx.strokeStyle='#111';
-let drawing=false;
+/* Cut to another page */
+$('cutBtn').onclick=()=>{
+ if(!sel)return;
+ const r=sel,s=zoom*RES;
+ const tmp=document.createElement('canvas');
+ tmp.width=Math.max(1,Math.round(r.w*s));
+ tmp.height=Math.max(1,Math.round(r.h*s));
+ tmp.getContext('2d').drawImage(view,Math.round(r.x*s),Math.round(r.y*s),tmp.width,tmp.height,0,0,tmp.width,tmp.height);
+ clip={img:tmp.toDataURL('image/png'),w:r.w,h:r.h};
+ pick(null);
+ add({x:r.x,y:r.y,w:r.w,h:r.h,bg:paper(r.x-2,r.y-2)});
+ $('clipbar').hidden=false;
+ say('অংশটি কাটা হয়েছে—এবার যে পাতায় বসাবেন সেখানে চাপ দিন।');
+};
+$('clipCancel').onclick=()=>{clip=null;$('clipbar').hidden=true;say('পেস্ট বাতিল করা হয়েছে।')};
+
+/* Signature pad */
+const sctx=$('sigpad').getContext('2d');sctx.lineWidth=2.5;sctx.lineCap='round';sctx.strokeStyle='#111';let drawing=false;
 $('sigpad').onpointerdown=e=>{drawing=true;const r=$('sigpad').getBoundingClientRect();sctx.beginPath();sctx.moveTo(e.clientX-r.left,e.clientY-r.top)};
 $('sigpad').onpointermove=e=>{if(!drawing)return;const r=$('sigpad').getBoundingClientRect();sctx.lineTo(e.clientX-r.left,e.clientY-r.top);sctx.stroke()};
 addEventListener('pointerup',()=>drawing=false);
 $('sigClear').onclick=()=>sctx.clearRect(0,0,$('sigpad').width,$('sigpad').height);
 $('sigCancel').onclick=close;
-$('sigOk').onclick=()=>{
- if(!sigPoint)return;
- const url=$('sigpad').toDataURL('image/png');
- const p=sigPoint;close();
- add({img:url,x:p.x,y:p.y,w:120,h:44});
-};
+$('sigOk').onclick=()=>{if(!sigPoint)return;const img=$('sigpad').toDataURL('image/png'),p=sigPoint;close();add({img,x:p.x,y:p.y,w:120,h:44})};
 
 function bind(g){
  const over=g.over;
@@ -189,6 +195,13 @@ function bind(g){
   if(!doc||g.state!==2)return;
   if(view!==g.view){close();activate(g)}
   $('num').value=g.n;
+  /* If user has a cut item, tapping anywhere on ANY page pastes it there */
+  if(clip){
+   const p=point(ev),c=clip;clip=null;$('clipbar').hidden=true;
+   add({img:c.img,x:p.x,y:p.y,w:c.w,h:c.h});
+   say(`পাতা ${g.n}-এ বসানো হয়েছে।`);
+   return;
+  }
   if(mode==='move'){over.setPointerCapture(ev.pointerId);const p=point(ev);drag={p,moving:inside(p,sel)};if(!drag.moving)pick(null);return}
   start={...point(ev),cx:ev.clientX,cy:ev.clientY};
   if(mode==='erase')over.setPointerCapture(ev.pointerId);
@@ -235,7 +248,7 @@ document.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>{
  mode=b.dataset.m;close();
  $('scroll').classList.toggle('drag',mode==='erase'||mode==='move');
  document.querySelectorAll('[data-m]').forEach(x=>x.setAttribute('aria-pressed',x===b));
- say({replace:'যে লেখা বদলাতে চান তাতে চাপ দিন।',add:'যেখানে লিখতে চান সেখানে চাপ দিন।',erase:'মুছতে চান এমন জায়গার ওপর আঙুল বা মাউস টানুন।',move:'যে অংশ সরাবেন তার চারপাশে টেনে বক্স বানান।',sig:'যেখানে স্বাক্ষর বসাবেন সেখানে চাপ দিন।'}[mode]);
+ say({replace:'যে লেখা বদলাতে চান তাতে চাপ দিন।',add:'যেখানে লিখতে চান সেখানে চাপ দিন।',erase:'মুছতে চান এমন জায়গার ওপর আঙুল বা মাউস টানুন।',move:'বক্স বানিয়ে টেনে সরান অথবা "কাট করুন" চেপে অন্য পাতায় নিন।',sig:'যেখানে স্বাক্ষর বসাবেন সেখানে চাপ দিন।'}[mode]);
 });
 
 function go(d){if(doc)jump(+$('num').value+d)}
@@ -247,7 +260,7 @@ $('file').onchange=async ev=>{
  const f=ev.target.files[0];ev.target.value='';if(!f||!window.pdfjsLib)return;
  try{
   const data=new Uint8Array(await f.arrayBuffer()),d=await pdfjsLib.getDocument({data:data.slice()}).promise;
-  doc=d;bytes=data;name=f.name.replace(/\.pdf$/i,'');n=1;edits={};history=[];close();
+  doc=d;bytes=data;name=f.name.replace(/\.pdf$/i,'');n=1;edits={};history=[];clip=null;$('clipbar').hidden=true;close();
   const w=(await d.getPage(1)).getViewport({scale:1}).width;zoom=Math.min(1.5,Math.max(.4,(innerWidth-24)/w));
   await layout();buttons();say('যে লেখা বদলাতে চান তাতে চাপ দিন।');
  }catch(e){say('এই PDF খোলা গেল না। পাসওয়ার্ড দেওয়া ফাইল এখানে খোলে না।')}
@@ -262,68 +275,43 @@ $('save').onclick=async()=>{
    if(!edits[p]?.length){const [c]=await out.copyPages(src,[p-1]);out.addPage(c);continue}
    const page=await doc.getPage(p),baseVp=page.getViewport({scale:1}),vp=page.getViewport({scale:2.5});
    const c=document.createElement('canvas');c.width=vp.width;c.height=vp.height;const ctx=c.getContext('2d');
-   await page.render({canvasContext:ctx,viewport:vp,intent:'print'}).promise;
-   await paintAsync(ctx,edits[p],2.5);
-   const img=await out.embedJpg(c.toDataURL('image/jpeg',.92));
-   out.addPage([baseVp.width,baseVp.height]).drawImage(img,{x:0,y:0,width:baseVp.width,height:baseVp.height});
+   await page.render({canvasContext:ctx,viewport:vp,intent:'print'}).promise;await paintAsync(ctx,edits[p],2.5);
+   const img=await out.embedJpg(c.toDataURL('image/jpeg',.92));out.addPage([baseVp.width,baseVp.height]).drawImage(img,{x:0,y:0,width:baseVp.width,height:baseVp.height});
   }
-  downloadBlob(new Blob([await out.save()],{type:'application/pdf'}),name+'-edited.pdf');
-  say('নতুন PDF ডাউনলোড হচ্ছে। আসল ফাইল অপরিবর্তিত আছে।');
+  saveBlob(new Blob([await out.save()],{type:'application/pdf'}),name+'-edited.pdf');say('নতুন PDF ডাউনলোড হচ্ছে। আসল ফাইল অপরিবর্তিত আছে।');
  }catch(e){say('সেভ হয়নি। ফাইলটি সুরক্ষিত (locked) কি না দেখুন।')}
  buttons();
 };
 
-/* Merge multiple PDFs */
 $('mergeFiles').onchange=async ev=>{
  const files=[...ev.target.files];ev.target.value='';
  if(files.length<2)return say('জোড়া লাগাতে কমপক্ষে ২টি PDF সিলেক্ট করুন।');
- if(!window.PDFLib)return say('PDF লাইব্রেরি লোড হয়নি।');
- say('PDF জোড়া লাগছে...');
+ if(!window.PDFLib)return say('PDF লাইব্রেরি লোড হয়নি।');say('PDF জোড়া লাগছে...');
  try{
   const out=await PDFLib.PDFDocument.create();
-  for(const f of files){
-   const src=await PDFLib.PDFDocument.load(new Uint8Array(await f.arrayBuffer()));
-   const copied=await out.copyPages(src,src.getPageIndices());
-   copied.forEach(p=>out.addPage(p));
-  }
-  downloadBlob(new Blob([await out.save()],{type:'application/pdf'}),'merged.pdf');
-  say('PDF জোড়া লাগানো সম্পন্ন হয়েছে।');
+  for(const f of files){const src=await PDFLib.PDFDocument.load(new Uint8Array(await f.arrayBuffer()));(await out.copyPages(src,src.getPageIndices())).forEach(p=>out.addPage(p))}
+  saveBlob(new Blob([await out.save()],{type:'application/pdf'}),'merged.pdf');say('PDF জোড়া লাগানো সম্পন্ন হয়েছে।');
  }catch(e){say('কোনো একটি ফাইল লকড বা নষ্ট হওয়ায় জোড়া লাগেনি।')}
 };
 
-/* Split PDF by page range */
 $('splitBtn').onclick=async()=>{
  if(!doc||!window.PDFLib)return;
- const raw=prompt(`কোন পাতাগুলো আলাদা করবেন? (মোট পাতা: ${doc.numPages})\nউদাহরণ: 1,3-5`,String(n));
- if(!raw)return;
+ const raw=prompt(`কোন পাতাগুলো আলাদা করবেন? (মোট পাতা: ${doc.numPages})\nউদাহরণ: 1,3-5`,String(n));if(!raw)return;
  const picks=new Set();
- raw.split(',').forEach(part=>{
-  const m=part.trim().match(/^(\d+)(?:\s*-\s*(\d+))?$/);
-  if(!m)return;
-  const a=Math.max(1,Math.min(doc.numPages,+m[1])),b=m[2]?Math.max(1,Math.min(doc.numPages,+m[2])):a;
-  for(let i=Math.min(a,b);i<=Math.max(a,b);i++)picks.add(i-1);
- });
- if(!picks.size)return say('সঠিক পাতার নম্বর দিন (যেমন: 1,3-5)।');
- say('পাতা আলাদা হচ্ছে...');
+ raw.split(',').forEach(part=>{const m=part.trim().match(/^(\d+)(?:\s*-\s*(\d+))?$/);if(!m)return;const a=Math.max(1,Math.min(doc.numPages,+m[1])),b=m[2]?Math.max(1,Math.min(doc.numPages,+m[2])):a;for(let i=Math.min(a,b);i<=Math.max(a,b);i++)picks.add(i-1)});
+ if(!picks.size)return say('সঠিক পাতার নম্বর দিন (যেমন: 1,3-5)।');say('পাতা আলাদা হচ্ছে...');
  try{
-  const src=await PDFLib.PDFDocument.load(bytes),out=await PDFLib.PDFDocument.create();
-  const copied=await out.copyPages(src,[...picks].sort((a,b)=>a-b));
-  copied.forEach(p=>out.addPage(p));
-  downloadBlob(new Blob([await out.save()],{type:'application/pdf'}),name+'-split.pdf');
-  say('আলাদা করা PDF ডাউনলোড হচ্ছে।');
+  const src=await PDFLib.PDFDocument.load(bytes),out=await PDFLib.PDFDocument.create();(await out.copyPages(src,[...picks].sort((a,b)=>a-b))).forEach(p=>out.addPage(p));
+  saveBlob(new Blob([await out.save()],{type:'application/pdf'}),name+'-split.pdf');say('আলাদা করা PDF ডাউনলোড হচ্ছে।');
  }catch(e){say('পাতা আলাদা করা যায়নি।')}
 };
 
-/* Export current page as PNG image */
 $('imgBtn').onclick=async()=>{
- if(!doc)return;
- say('ছবি তৈরি হচ্ছে...');
+ if(!doc)return;say('ছবি তৈরি হচ্ছে...');
  try{
-  const page=await doc.getPage(n),vp=page.getViewport({scale:2.5});
-  const c=document.createElement('canvas');c.width=vp.width;c.height=vp.height;const ctx=c.getContext('2d');
-  await page.render({canvasContext:ctx,viewport:vp,intent:'print'}).promise;
-  if(edits[n]?.length)await paintAsync(ctx,edits[n],2.5);
-  c.toBlob(blob=>{downloadBlob(blob,`${name}-page-${n}.png`);say(`পাতা ${n} ছবি হিসেবে ডাউনলোড হচ্ছে।`)},'image/png');
+  const page=await doc.getPage(n),vp=page.getViewport({scale:2.5}),c=document.createElement('canvas');c.width=vp.width;c.height=vp.height;const ctx=c.getContext('2d');
+  await page.render({canvasContext:ctx,viewport:vp,intent:'print'}).promise;if(edits[n]?.length)await paintAsync(ctx,edits[n],2.5);
+  c.toBlob(b=>{saveBlob(b,`${name}-page-${n}.png`);say(`পাতা ${n} ছবি হিসেবে ডাউনলোড হচ্ছে।`)},'image/png');
  }catch(e){say('ছবি তৈরি হয়নি।')}
 };
 
